@@ -1,0 +1,196 @@
+"use strict";
+const test = require("node:test");
+const assert = require("node:assert");
+const { createCompletion, LRUCache, jaccardSimilarity, getComplFromContent } = require("../completion.js");
+
+class Position {
+  constructor(line, character) {
+    this.line = line;
+    this.character = character;
+  }
+}
+class Range {
+  constructor(a, b) {
+    this.start = a;
+    this.end = b;
+  }
+}
+class InlineCompletionItem {
+  constructor(insertText, range) {
+    this.insertText = insertText;
+    this.range = range;
+  }
+}
+const vscode = { InlineCompletionItem, Range, Position, InlineCompletionTriggerKind: { Invoke: 0, Automatic: 1 }, window: {} };
+
+function doc(text, fsPath = "/p/a.ts") {
+  return {
+    text,
+    uri: { scheme: "file", fsPath },
+    fileName: fsPath,
+    languageId: "typescript",
+    isDirty: false,
+    get lines() {
+      return this.text.split("\n");
+    },
+    get lineCount() {
+      return this.lines.length;
+    },
+    lineAt(i) {
+      if (i < 0 || i >= this.lineCount) throw new Error("line out of range " + i);
+      return { text: this.lines[i] };
+    },
+    offsetAt(p) {
+      return this.lines.slice(0, p.line).reduce((n, l) => n + l.length + 1, 0) + p.character;
+    },
+    getText() {
+      return this.text;
+    },
+  };
+}
+
+const CFG = {
+  auto: true, debounce_ms: 0, n_prefix: 256, n_suffix: 64, n_predict: 128, max_line_suffix: 8,
+  max_parallel_completions: 3, max_cache_keys: 250, ring_n_chunks: 16, ring_chunk_size: 64, ring_scope: 1024,
+};
+
+function setup(answer) {
+  const calls = [];
+  const events = [];
+  const errors = [];
+  const server = {
+    async getFIMCompletion(inputPrefix, inputSuffix, prompt, chunks, nindent) {
+      calls.push({ inputPrefix, inputSuffix, prompt, nindent });
+      const a = typeof answer === "function" ? answer(prompt, calls.length) : answer;
+      if (a instanceof Error) throw a;
+      return a;
+    },
+    updateExtraContext() {},
+  };
+  const recorder = {
+    onSuggest: (s) => events.push({ type: "suggest", ...s }),
+    onAccept: (a) => events.push({ type: "accept", ...a }),
+  };
+  const c = createCompletion(vscode, { getCfg: () => CFG, server, recorder, isEnabled: () => true, onError: (e) => errors.push(e) });
+  return { c, calls, events, errors };
+}
+
+const auto = { triggerKind: 1 };
+const live = () => ({ isCancellationRequested: false });
+const settle = () => new Promise((r) => setTimeout(r, 20));
+
+test("asks the server, shows the suggestion and records it and the Tab accept", async () => {
+  const d = doc("function f() {\n  ret\n}\n");
+  const { c, calls, events } = setup((prompt) => (prompt === "  ret" ? [{ content: "urn 1;\n\n" }, { content: "urn 2;" }] : { content: "" }));
+  const items = await c.provideInlineCompletionItems(d, new Position(1, 5), auto, live());
+  assert.deepStrictEqual(items.map((i) => i.insertText), ["urn 1;", "urn 2;"]);
+  assert.deepStrictEqual(calls[0], { inputPrefix: "function f() {\n", inputSuffix: "\n}\n\n", prompt: "  ret", nindent: 2 });
+  const s = events[0];
+  assert.strictEqual(s.type, "suggest");
+  assert.strictEqual(s.offset, 20);
+  assert.strictEqual(s.cached, false);
+  assert.deepStrictEqual(s.request, { input_prefix: "function f() {\n", input_suffix: "\n}\n\n", prompt: "  ret", n_indent: 2, input_extra: [] });
+  assert.deepStrictEqual(s.completions, ["urn 1;", "urn 2;"]);
+  assert.deepStrictEqual(s.shown, ["urn 1;", "urn 2;"]);
+  assert.deepStrictEqual(items[1].command.arguments, [s.id, 1]);
+  assert.strictEqual(items[1].command.command, "fimLocal.accepted");
+  c.accepted(s.id, 1);
+  assert.deepStrictEqual(events[1], { type: "accept", id: s.id, doc: d, kind: "full", index: 1, text: "urn 2;" });
+  await settle();
+});
+
+test("typing ahead reuses the cached suggestion and records it as cached", async () => {
+  const d = doc("function f() {\n  ret\n}\n");
+  const { c, calls, events } = setup((prompt) => (prompt === "  ret" ? { content: "urn 1;" } : { content: "" }));
+  await c.provideInlineCompletionItems(d, new Position(1, 5), auto, live());
+  await settle();
+  const n = calls.length;
+  d.text = "function f() {\n  retu\n}\n";
+  const items = await c.provideInlineCompletionItems(d, new Position(1, 6), auto, live());
+  assert.deepStrictEqual(items.map((i) => i.insertText), ["rn 1;"]);
+  assert.strictEqual(calls.length, n);
+  assert.strictEqual(events[1].cached, true);
+  assert.strictEqual(events[1].request.prompt, "  retu");
+  await settle();
+});
+
+test("on an indent-only line the prompt is empty and the indent is not repeated", async () => {
+  const d = doc("if (a) {\n    \n}\n");
+  const { c, calls, events } = setup({ content: "    b();" });
+  const items = await c.provideInlineCompletionItems(d, new Position(1, 4), auto, live());
+  assert.strictEqual(calls[0].prompt, "");
+  assert.deepStrictEqual(items.map((i) => i.insertText), ["b();"]);
+  assert.deepStrictEqual(events[0].shown, ["b();"]);
+  assert.deepStrictEqual(events[0].completions, ["    b();"]);
+  await settle();
+});
+
+test("a suggestion that repeats the next line is dropped and not recorded", async () => {
+  const d = doc("a\n\nconst x = 1;\nmore\n");
+  const { c, events } = setup({ content: "const x = 1;" });
+  const items = await c.provideInlineCompletionItems(d, new Position(1, 0), auto, live());
+  assert.deepStrictEqual(items, []);
+  assert.strictEqual(events.length, 0);
+});
+
+test("a long line suffix stops automatic suggestions; mid-line keeps only the first line", async () => {
+  const d = doc("foo(bar, bazquux);\n");
+  const { c, calls } = setup({ content: "x" });
+  assert.strictEqual(await c.provideInlineCompletionItems(d, new Position(0, 4), auto, live()), null);
+  assert.strictEqual(calls.length, 0);
+  const d2 = doc("f(a, );\nnext\n");
+  const r = setup({ content: "b\nzzz" });
+  const items = await r.c.provideInlineCompletionItems(d2, new Position(0, 5), auto, live());
+  assert.deepStrictEqual(items.map((i) => i.insertText), ["b"]);
+  await settle();
+});
+
+test("a cancelled request is not recorded as shown", async () => {
+  const d = doc("x = \n");
+  const tok = { isCancellationRequested: false };
+  const { c, events } = setup(() => {
+    tok.isCancellationRequested = true;
+    return { content: "1" };
+  });
+  await c.provideInlineCompletionItems(d, new Position(0, 4), auto, tok);
+  assert.strictEqual(events.length, 0);
+});
+
+test("server errors are reported and give no suggestion", async () => {
+  const { c, errors, events } = setup(new Error("connect ECONNREFUSED"));
+  const items = await c.provideInlineCompletionItems(doc("x\n"), new Position(0, 1), auto, live());
+  assert.deepStrictEqual(items, []);
+  assert.strictEqual(errors.length, 1);
+  assert.strictEqual(events.length, 0);
+});
+
+test("accept first line and first word insert and record the part", async () => {
+  const d = doc("function f() {\n  \n}\n");
+  const { c, events } = setup({ content: "  let a = 1;\n  return a;" });
+  await c.provideInlineCompletionItems(d, new Position(1, 2), auto, live());
+  const inserted = [];
+  const editor = { document: d, selection: { active: new Position(1, 2) }, edit: async (fn) => (fn({ insert: (p, t) => inserted.push(t) }), true) };
+  await c.insertFirstLine(editor);
+  await c.insertNextWord(editor);
+  assert.deepStrictEqual(inserted, ["let a = 1;", "let"]);
+  const id = events[0].id;
+  assert.deepStrictEqual(events.slice(1).map((e) => [e.type, e.id, e.kind, e.index, e.text]), [
+    ["accept", id, "line", 0, "let a = 1;"],
+    ["accept", id, "word", 0, "let"],
+  ]);
+  await settle();
+});
+
+test("helpers", () => {
+  const lru = new LRUCache(2);
+  lru.put("a", ["1"]);
+  lru.put("b", ["2"]);
+  lru.get("a");
+  lru.put("c", ["3"]);
+  assert.strictEqual(lru.get("b"), undefined);
+  assert.deepStrictEqual(lru.get("a"), ["1"]);
+  assert.strictEqual(jaccardSimilarity(["a", "b"], ["a", "b"]), 1);
+  assert.strictEqual(jaccardSimilarity(["a"], ["b"]), 0);
+  assert.deepStrictEqual(getComplFromContent({ content: "x" }), ["x"]);
+  assert.deepStrictEqual(getComplFromContent([{ content: "x" }, { content: "x" }, { content: "y" }]), ["x", "y"]);
+});

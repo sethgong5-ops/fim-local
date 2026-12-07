@@ -1,0 +1,15 @@
+__pycache__/
+*.pyc
+.DS_Store
+# made by scripts/setup.sh
+.venv/
+.venv-convert/
+.cache/
+models/
+bin/
+# your data and trained models: never commit these
+out/
+*.gguf
+# build output of the editor extension (attach it to a GitHub release instead)
+*.vsix
+node_modules/

@@ -1,0 +1,236 @@
+{
+  "name": "fim-local",
+  "displayName": "FIM Local",
+  "description": "Inline code completion from llama-server on your own computer, recording what you write and which suggestions you accept for fine-tuning. Nothing leaves the machine.",
+  "version": "0.2.0",
+  "publisher": "local",
+  "private": true,
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.75.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Other"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "fimLocal.menu",
+        "title": "FIM Local: Menu"
+      },
+      {
+        "command": "fimLocal.toggleCompletions",
+        "title": "FIM Local: Turn Completions On / Off"
+      },
+      {
+        "command": "fimLocal.toggleRecording",
+        "title": "FIM Local: Pause / Resume Recording"
+      },
+      {
+        "command": "fimLocal.openFolder",
+        "title": "FIM Local: Open Log Folder"
+      },
+      {
+        "command": "fimLocal.tidy",
+        "title": "FIM Local: Tidy Records"
+      },
+      {
+        "command": "fimLocal.trigger",
+        "title": "FIM Local: Suggest Now"
+      },
+      {
+        "command": "fimLocal.triggerNoCache",
+        "title": "FIM Local: Suggest Now (skip cache)"
+      },
+      {
+        "command": "fimLocal.acceptFirstLine",
+        "title": "FIM Local: Accept First Line"
+      },
+      {
+        "command": "fimLocal.acceptFirstWord",
+        "title": "FIM Local: Accept First Word"
+      },
+      {
+        "command": "fimLocal.nextSuggestion",
+        "title": "FIM Local: Next Suggestion"
+      },
+      {
+        "command": "fimLocal.previousSuggestion",
+        "title": "FIM Local: Previous Suggestion"
+      }
+    ],
+    "keybindings": [
+      {
+        "key": "tab",
+        "command": "editor.action.inlineSuggest.commit",
+        "when": "inlineSuggestionVisible && !suggestWidgetVisible && (!neovim.init || neovim.mode == insert)"
+      },
+      {
+        "key": "ctrl+l",
+        "command": "fimLocal.trigger",
+        "when": "editorTextFocus && (!neovim.init || neovim.mode == insert)"
+      },
+      {
+        "key": "ctrl+shift+l",
+        "command": "fimLocal.triggerNoCache",
+        "when": "editorTextFocus && (!neovim.init || neovim.mode == insert)"
+      },
+      {
+        "key": "alt+]",
+        "command": "fimLocal.nextSuggestion",
+        "when": "editorTextFocus && inlineSuggestionVisible && (!neovim.init || neovim.mode == insert)"
+      },
+      {
+        "key": "alt+[",
+        "command": "fimLocal.previousSuggestion",
+        "when": "editorTextFocus && inlineSuggestionVisible && (!neovim.init || neovim.mode == insert)"
+      },
+      {
+        "key": "shift+tab",
+        "command": "fimLocal.acceptFirstLine",
+        "when": "editorTextFocus && inlineSuggestionVisible && !suggestWidgetVisible && (!neovim.init || neovim.mode == insert)"
+      },
+      {
+        "key": "ctrl+right",
+        "mac": "cmd+right",
+        "command": "fimLocal.acceptFirstWord",
+        "when": "editorTextFocus && inlineSuggestionVisible && (!neovim.init || neovim.mode == insert)"
+      }
+    ],
+    "configuration": {
+      "title": "FIM Local",
+      "properties": {
+        "fimLocal.endpoint": {
+          "type": "string",
+          "default": "http://127.0.0.1:8012",
+          "description": "llama-server on this computer. Only http://localhost, 127.x.x.x or [::1] is accepted, so code never leaves the machine."
+        },
+        "fimLocal.completions.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show inline suggestions."
+        },
+        "fimLocal.completions.languages": {
+          "type": "object",
+          "default": {},
+          "description": "Turn suggestions off per language, e.g. {\"markdown\": false}."
+        },
+        "fimLocal.completions.auto": {
+          "type": "boolean",
+          "default": true,
+          "description": "Suggest while typing. Off: only on Ctrl+L."
+        },
+        "fimLocal.completions.debounceMs": {
+          "type": "number",
+          "default": 0,
+          "description": "Wait this long after the last keystroke before asking the server (0 = no wait)."
+        },
+        "fimLocal.completions.prefixLines": {
+          "type": "number",
+          "default": 256,
+          "description": "Lines before the cursor sent to the model."
+        },
+        "fimLocal.completions.suffixLines": {
+          "type": "number",
+          "default": 64,
+          "description": "Lines after the cursor sent to the model."
+        },
+        "fimLocal.completions.maxTokens": {
+          "type": "number",
+          "default": 128,
+          "description": "Most tokens to generate per suggestion."
+        },
+        "fimLocal.completions.maxPromptMs": {
+          "type": "number",
+          "default": 500,
+          "description": "Time limit for prompt processing (passed to llama-server)."
+        },
+        "fimLocal.completions.maxPredictMs": {
+          "type": "number",
+          "default": 500,
+          "description": "Time limit for generating a suggestion."
+        },
+        "fimLocal.completions.maxLineSuffix": {
+          "type": "number",
+          "default": 8,
+          "description": "Do not suggest automatically when more than this many characters follow the cursor on its line."
+        },
+        "fimLocal.completions.parallel": {
+          "type": "number",
+          "default": 3,
+          "description": "Suggestions per request (llama-server n_cmpl, 1-4). Switch between them with Alt+] and Alt+[."
+        },
+        "fimLocal.completions.cacheSize": {
+          "type": "number",
+          "default": 250,
+          "description": "Cached suggestions kept in memory."
+        },
+        "fimLocal.context.chunks": {
+          "type": "number",
+          "default": 16,
+          "description": "Chunks of other code sent as extra context (0 = off)."
+        },
+        "fimLocal.context.chunkLines": {
+          "type": "number",
+          "default": 64,
+          "description": "Most lines per chunk."
+        },
+        "fimLocal.context.scopeLines": {
+          "type": "number",
+          "default": 1024,
+          "description": "How far from the cursor chunks are picked after a suggestion."
+        },
+        "fimLocal.context.updateMs": {
+          "type": "number",
+          "default": 1000,
+          "description": "How often queued chunks are sent to warm the server's cache."
+        },
+        "fimLocal.record.outputDirectory": {
+          "type": "string",
+          "default": "~/fim-edit-logs",
+          "description": "Folder for the JSONL logs. Keep it outside your projects so it is never committed."
+        },
+        "fimLocal.record.exclude": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            ".env",
+            ".env.*",
+            "*.pem",
+            "*.key",
+            "*.p12",
+            "*.pfx",
+            "id_rsa*",
+            "id_ed25519*",
+            "*secret*",
+            "*credential*",
+            ".npmrc",
+            ".pypirc",
+            ".netrc"
+          ],
+          "description": "File name patterns (* and ?) that are never recorded and never sent to the model."
+        },
+        "fimLocal.record.maxFileBytes": {
+          "type": "number",
+          "default": 1000000,
+          "description": "Files larger than this are not recorded."
+        },
+        "fimLocal.fimDataFolder": {
+          "type": "string",
+          "default": "",
+          "description": "Your fim-data folder, for FIM Local: Tidy Records. Asked the first time if empty."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "test": "node --test"
+  }
+}

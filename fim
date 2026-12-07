@@ -1,0 +1,6 @@
+#!/bin/sh
+# ./fim <command> ...   One entry point for everything; ./fim --help lists the commands.
+# Paths are relative to this folder, wherever you run it from.
+cd "$(dirname "$0")" || exit 1
+if [ -x .venv/bin/python ]; then PY=.venv/bin/python; else PY=python3; fi
+exec "$PY" -m fimdata "$@"
