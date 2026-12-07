@@ -1,0 +1,76 @@
+# Tests, then packs extension/ into a .vsix.
+# - Every push to main (and the Run workflow button): the .vsix is attached to the run
+#   as an artifact named "fim-local-vsix" (Actions tab -> the run -> Artifacts).
+# - A version tag like v0.2.0 (pushed with git, or made by publishing a release on
+#   GitHub): the .vsix is also attached to that release, as a direct download.
+#   The tag must match "version" in extension/package.json.
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Python tests
+        run: python3 -m unittest discover -s tests -v
+      - name: Extension tests
+        working-directory: extension
+        run: node --test
+
+      - name: Build the .vsix
+        id: vsix
+        run: |
+          python3 scripts/build-vsix.py
+          echo "version=$(python3 -c 'import json; print(json.load(open("extension/package.json"))["version"])')" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fim-local-vsix
+          path: out/*.vsix
+          if-no-files-found: error
+
+    outputs:
+      version: ${{ steps.vsix.outputs.version }}
+
+  release:
+    needs: build
+    if: github.ref_type == 'tag' || github.event_name == 'release'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency: release-${{ github.ref_name }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: fim-local-vsix
+      - name: Attach the .vsix to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          if [ "$TAG" != "v$VERSION" ]; then
+            echo "::error::tag $TAG does not match version $VERSION in extension/package.json (expected v$VERSION)"
+            exit 1
+          fi
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "FIM Local $VERSION" --generate-notes
+          gh release upload "$TAG" fim-local-*.vsix --clobber

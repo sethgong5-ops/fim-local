@@ -65,6 +65,8 @@ python3 scripts/build-vsix.py
 
 This writes `out/fim-local-0.2.0.vsix` with Python alone (no npm, no download). In VS Code run "Extensions: Install from VSIX..." and pick it. Disable llama.vscode or Continue's autocomplete if you have them, or you get two sets of suggestions.
 
+Or download a ready-made one: the latest release has `fim-local-<version>.vsix` under Assets, and every push to `main` builds one too (Actions tab, the newest run, Artifacts, `fim-local-vsix`).
+
 ### 3. Start the completion server
 
 ```
@@ -148,6 +150,7 @@ fim                   the one command (./fim --help)
 fimdata/              the Python behind it (standard library only, except training)
 extension/            FIM Local: completion.js (from llama.vscode), recorder.js, server.js, extension.js
 scripts/              setup.sh, make-offline-bundle.sh, build-vsix.py
+.github/workflows/    build.yml: tests, builds the .vsix, attaches it to version releases
 requirements/         pinned packages for training and for GGUF conversion
 tests/
 ```

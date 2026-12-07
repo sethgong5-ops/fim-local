@@ -65,6 +65,8 @@ python3 scripts/build-vsix.py
 
 只用 Python 生成 `out/fim-local-0.2.0.vsix`（不需要 npm，不下载东西）。在 VS Code 里运行 "Extensions: Install from VSIX..." 选它。如果装了 llama.vscode 或 Continue 的自动补全，先停用，不然会出现两套建议。
 
+也可以直接下载现成的：最新 Release 的 Assets 里有 `fim-local-<版本>.vsix`；每次推送到 `main` 也会打一个（Actions 页，最新一次运行，Artifacts 里的 `fim-local-vsix`）。
+
 ### 3. 启动补全服务
 
 ```
@@ -148,6 +150,7 @@ fim                   唯一的命令（./fim --help）
 fimdata/              它背后的 Python（除训练外只用标准库）
 extension/            FIM Local：completion.js（来自 llama.vscode）、recorder.js、server.js、extension.js
 scripts/              setup.sh、make-offline-bundle.sh、build-vsix.py
+.github/workflows/    build.yml：跑测试、打包 .vsix、发版时附上
 requirements/         训练和 GGUF 转换用的固定版本依赖
 tests/
 ```
