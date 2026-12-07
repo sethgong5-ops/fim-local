@@ -974,9 +974,13 @@ class AutoTests(unittest.TestCase):
                                 "prompt": "<|fim_prefix|>a<|fim_suffix|>b<|fim_middle|>",
                                 "infill": {"input_prefix": "own" if own else "acc", "input_suffix": "b",
                                            "prompt": "", "input_extra": []}})
-            for i in range(4):
-                with open(os.path.join(d, f"f{i}.ts"), "w") as f:
-                    f.write("a\n  k\nx  =  1\nb\n")  # both answers still in the files
+            # both answers are still in each file's newest text in the logs
+            newest = {os.path.join(d, f"f{i}.ts"): (99, "a\n  k\nx  =  1\nb\n") for i in range(4)}
+
+            def fake_collect(self, latest=None):
+                if latest is not None:
+                    latest.update(newest)
+                return [dict(r) for r in records]
             trained = []
 
             def fake_train(self):
@@ -994,7 +998,7 @@ class AutoTests(unittest.TestCase):
             judge_server.MODEL_DIR = jdir
             serve.CURRENT, serve.FINETUNED = os.path.join(d, "current.gguf"), os.path.join(d, "finetuned.gguf")
             serve.COMPLETION_GGUF, serve.RUN_DIR, serve.PORT = daily, os.path.join(d, "run"), servers.free_port()
-            auto.Round.collect = lambda self: [dict(r) for r in records]
+            auto.Round.collect = fake_collect
             auto.Round.train = fake_train
             argv = ["--auto-dir", os.path.join(d, "auto"), "--baseline", base7, "--min-valid", "3",
                     "--min-new", "10", "--valid", "0.5"]
@@ -1053,29 +1057,75 @@ class AutoTests(unittest.TestCase):
 
 
 class TidyTests(unittest.TestCase):
-    def test_changed_later_is_dropped_for_good(self):
+    def test_newest_text_comes_from_the_latest_log(self):
+        with tempfile.TemporaryDirectory() as d:
+            def log(name, events):
+                with open(os.path.join(d, name), "w") as fh:
+                    fh.write(json.dumps({"type": "session", "t": 0, "version": 2}) + "\n")
+                    for ev in events:
+                        fh.write(json.dumps(ev) + "\n")
+            log("edits-2.jsonl", [  # a later session: the file was changed outside, then edited
+                {"type": "open", "t": 50, "file": "/p/a.ts", "text": "let x = 3;\n"},
+                {"type": "change", "t": 60, "file": "/p/a.ts", "reason": None,
+                 "changes": [{"offset": 8, "length": 1, "text": "4"}]}])
+            log("edits-1.jsonl", [
+                {"type": "open", "t": 1, "file": "/p/a.ts", "text": "let x = 1;\n"},
+                {"type": "change", "t": 2, "file": "/p/a.ts", "reason": None,
+                 "changes": [{"offset": 8, "length": 1, "text": "2"}]},
+                {"type": "open", "t": 3, "file": "/p/b.ts", "text": "b\n"}])
+            latest = {}
+            collect.collect(d, latest=latest)
+            self.assertEqual(latest["/p/a.ts"], (60, "let x = 4;\n"))
+            self.assertEqual(latest["/p/b.ts"], (3, "b\n"))
+
+    def test_the_judge_model_decides_on_changed_records(self):
         from fimdata import tidy
         key = lambda r: r["completion_id"]
-        recs = [{"completion_id": "a", "filepath": "/p/x.ts", "final": "  return a +\n b;"},
-                {"completion_id": "b", "filepath": "/p/x.ts", "final": "return old;"},
-                {"completion_id": "c", "filepath": "/p/gone.ts", "final": "x"},
-                {"completion_id": "d", "filepath": "/p/x.ts", "final": ""}]
-        files = {"/p/x.ts": "function f() {\n  return a + b;\n}\n"}
-        reads = []
-        read = lambda p: reads.append(p) or files.get(p)
-        kept, state, newly = tidy.check(recs, None, key, read)
-        self.assertEqual([r["completion_id"] for r in kept], ["a", "d"])  # spaces and line breaks don't count
-        self.assertEqual((state["dropped"], newly), (["b", "c"], 2))      # changed later; file gone
-        self.assertEqual(sorted(reads), ["/p/gone.ts", "/p/x.ts"])        # each file read once
-        files["/p/x.ts"] += "return old;\n"  # the old code coming back doesn't bring the record back
-        kept, state, newly = tidy.check(recs, state, key, read)
-        self.assertEqual(([r["completion_id"] for r in kept], newly), (["a", "d"], 0))
-        files["/p/x.ts"] = "function f() { return a - b; }"  # changed again later
-        kept, state, newly = tidy.check(recs, state, key, read)
-        self.assertEqual([r["completion_id"] for r in kept], ["d"])
-        new = recs + [{"completion_id": "e", "filepath": "/p/x.ts", "final": "a - b"}]
-        self.assertEqual([r["completion_id"] for r in tidy.tidied(new, state, key)], ["d"])  # e waits
-        self.assertEqual(tidy.tidied(new, None, key), [])
+        inf = {"input_prefix": "function f() {\n", "input_suffix": "\n}\n"}
+        recs = [{"completion_id": "a", "logged_file": "/p/x.ts", "final": "  return a +\n b;", "infill": inf},
+                {"completion_id": "b", "logged_file": "/p/x.ts", "final": "return b + a;", "infill": inf},
+                {"completion_id": "c", "logged_file": "/p/x.ts", "final": "// TODO: add b", "infill": inf},
+                {"completion_id": "d", "logged_file": "/p/x.ts", "final": "", "infill": inf},
+                {"completion_id": "e", "logged_file": "/p/never.ts", "final": "x", "infill": inf},
+                {"completion_id": "f", "logged_file": "/p/x.ts", "final": "throw 1;", "infill": inf}]
+        latest = {"/p/x.ts": (9, "function f() {\n  return a + b;\n}\n")}
+        answers = {"return b + a;": '{"keep": false, "reason": "same code, other style"}',
+                   "// TODO: add b": '{"keep": true, "reason": "TODO done"}',
+                   "throw 1;": "no idea"}
+        asked = []
+
+        def chat(msgs):
+            wrote = msgs[1]["content"].split("=== WHAT THE DEVELOPER WROTE ===\n")[1].split("\n=== CODE AFTER")[0]
+            asked.append(wrote)
+            return answers[wrote]
+        kept, changed = tidy.check(recs, None, key, latest)
+        self.assertEqual([r["completion_id"] for r in kept], ["a", "d", "e"])  # still there, empty, unknown
+        self.assertEqual([r["completion_id"] for r in changed], ["b", "c", "f"])
+        self.assertIn("=== THE SAME FILE NOW ===\nfunction f()", tidy.messages(changed[0], latest["/p/x.ts"][1])[1]["content"])
+        verdicts = tidy.decide(changed, latest, chat)
+        state, kept, newly = tidy.new_state(None, key, kept, changed, verdicts)
+        self.assertEqual([r["completion_id"] for r in kept], ["a", "d", "e", "c"])
+        self.assertEqual((state["dropped"], state["kept_changed"], newly), (["b"], ["c"], 1))  # f waits
+        self.assertEqual(asked, ["return b + a;", "// TODO: add b", "throw 1;", "throw 1;"])  # unparsed: asked twice
+
+        asked.clear()
+        latest["/p/x.ts"] = (10, latest["/p/x.ts"][1] + "return b + a;\n")  # b coming back doesn't bring it back
+        kept, changed = tidy.check(recs, state, key, latest)
+        self.assertEqual([r["completion_id"] for r in kept], ["a", "c", "d", "e"])  # c not asked again
+        self.assertEqual([r["completion_id"] for r in changed], ["f"])
+        state, kept, _ = tidy.new_state(state, key, kept, changed, {})  # no judge model: f still waits
+        self.assertEqual([r["completion_id"] for r in tidy.tidied(recs, state, key)], ["a", "c", "d", "e"])
+        self.assertEqual(tidy.tidied(recs, None, key), [])
+
+    def test_window_finds_the_spot_in_a_long_file(self):
+        from fimdata import tidy
+        text = "x\n" * 20000 + "  const total = sum(items);\n" + "y\n" * 20000
+        rec = {"infill": {"input_prefix": "  const total = sum(items);\n", "input_suffix": ""}}
+        w = tidy.window(text, rec, size=1000)
+        self.assertEqual(len(w), 1000)
+        self.assertIn("const total = sum(items);", w)
+        self.assertIsNone(tidy.window(text, {"infill": {"input_prefix": "nothing like it here", "input_suffix": ""}}, 1000))
+        self.assertEqual(tidy.window("short", rec), "short")
 
 
 class CliTests(unittest.TestCase):

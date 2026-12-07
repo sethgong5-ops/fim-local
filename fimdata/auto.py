@@ -102,8 +102,8 @@ class Round:
 
     # ------------------------------------------------------------ steps
 
-    def collect(self) -> List[dict]:
-        records, stats = collect_mod.collect(self.a.edits_dir)
+    def collect(self, latest: Optional[dict] = None) -> List[dict]:
+        records, stats = collect_mod.collect(self.a.edits_dir, latest=latest)
         self.note("collect", records=len(records), suggested=stats.suggested, accepts_logged=stats.accepts_logged)
         return records
 
@@ -130,18 +130,37 @@ class Round:
         return False
 
     def tidy(self) -> int:
-        """./fim tidy: drop records whose answer is gone from its file, judge the rest."""
+        """./fim tidy: keep records whose answer is still in the file, let the judge
+        model decide on the changed ones, then judge the kept misses."""
         os.makedirs(self.dir, exist_ok=True)
-        records = self.collect()
-        kept, state, newly = tidy_mod.check(records, tidy_mod.load(self.a.auto_dir), _key)
-        self.note("check", kept=len(kept), dropped_now=newly, dropped_total=len(state["dropped"]))
+        latest: dict = {}
+        records = self.collect(latest)
+        state = tidy_mod.load(self.a.auto_dir)
+        kept, changed = tidy_mod.check(records, state, _key, latest)
+        self.note("check", unchanged=len(kept), changed=len(changed))
         restart = False
         try:
-            todo = [r for r in kept if r["outcome"] in judge_mod.JUDGED_OUTCOMES]
-            if todo and not self.a.no_judge and judge_server.find_model(judge_server.MODEL_DIR, self.a.judge_quant):
+            verdicts: dict = {}
+            misses = [r for r in kept + changed if r["outcome"] in judge_mod.JUDGED_OUTCOMES]
+            model = None if self.a.no_judge else judge_server.find_model(judge_server.MODEL_DIR, self.a.judge_quant)
+            if model and (changed or misses):
                 restart = self.free_memory()
-            self.judge(kept)
+                port = servers.free_port()
+                with servers.Server(self._judge_cmd(port), port, os.path.join(self.dir, "judge-server.log")):
+                    chat = judge_mod.http_chat(f"http://{servers.HOST}:{port}/v1", judge_server.ALIAS)
+                    verdicts = tidy_mod.decide(changed, latest, chat)
+                    state, kept, newly = tidy_mod.new_state(state, _key, kept, changed, verdicts)
+                    self.note("changed", kept=sum(1 for v in verdicts.values() if v and v["keep"]),
+                              dropped=newly, undecided=sum(1 for v in verdicts.values() if v is None))
+                    self.judge(kept, chat)
+            else:
+                state, kept, _ = tidy_mod.new_state(state, _key, kept, changed, {})
+                if changed:
+                    self.note("changed", waiting=len(changed),
+                              why="--no-judge" if self.a.no_judge else "no judge model (scripts/setup.sh downloads it)")
+                self.judge(kept)
             tidy_mod.save(self.a.auto_dir, state)
+            self.note("tidy", kept=len(kept), dropped_total=len(state["dropped"]))
             self.report["result"] = "tidied"
         except (Exception, SystemExit) as e:
             self.report["result"] = "failed"
@@ -150,7 +169,9 @@ class Round:
             return self.finish(code=1, restart=restart)
         return self.finish(restart=restart)
 
-    def judge(self, records: List[dict]) -> bool:
+    def judge(self, records: List[dict], chat: Optional[Callable[[list], str]] = None) -> bool:
+        """Marks misses the context could not have given; chat, if given, is a judge
+        model that is already running."""
         if self.a.no_judge:
             self.note("judge", skipped="--no-judge")
             return False
@@ -171,10 +192,13 @@ class Round:
         cached = sum(1 for r in records if r.get("judge"))
         todo = [r for r in records if r["outcome"] in judge_mod.JUDGED_OUTCOMES and not r.get("judge")]
         if todo:
-            port = servers.free_port()
-            with servers.Server(self._judge_cmd(port), port, os.path.join(self.dir, "judge-server.log")):
-                chat = judge_mod.http_chat(f"http://{servers.HOST}:{port}/v1", judge_server.ALIAS)
+            if chat is not None:
                 done = list(judge_mod.judge_records(todo, chat, log=lambda s: None))
+            else:
+                port = servers.free_port()
+                with servers.Server(self._judge_cmd(port), port, os.path.join(self.dir, "judge-server.log")):
+                    chat = judge_mod.http_chat(f"http://{servers.HOST}:{port}/v1", judge_server.ALIAS)
+                    done = list(judge_mod.judge_records(todo, chat, log=lambda s: None))
             by_id = {id(t): d for t, d in zip(todo, done)}
             with open(self.cache_path, "a", encoding="utf-8") as f:
                 for r in records:

@@ -7,7 +7,7 @@ Local Tab completion in VS Code that learns from how **you** write code.
 Two models, both on your own Mac:
 
 - **Qwen3-Coder-30B-A3B completes your code** day to day, as it comes, without fine-tuning. The FIM Local extension shows its suggestions and records each one, whether you accepted it, and what you ended up writing there.
-- **Qwen2.5-Coder 7B learns from those records.** `./fim tidy`, run by hand once your code has settled, drops the ones you changed later; `./fim auto` turns the rest into training samples, fine-tunes the 7B with MLX, keeps a new 7B only if it beats the best one so far, and tells you how it compares with the 30B on code you wrote yourself. Run it by hand or every night.
+- **Qwen2.5-Coder 7B learns from those records.** `./fim tidy`, run by hand once your code has settled, has a larger local model drop the ones you later rewrote in another style; `./fim auto` turns the rest into training samples, fine-tunes the 7B with MLX, keeps a new 7B only if it beats the best one so far, and tells you how it compares with the 30B on code you wrote yourself. Run it by hand or every night.
 
 Switching to the fine-tuned 7B is your call: `./fim serve use 7b`, and back with `./fim serve use 30b`.
 
@@ -22,13 +22,13 @@ VS Code ── FIM Local ──► llama-server on 127.0.0.1:8012 (out/current.g
               │
               └──► ~/fim-edit-logs/edits-*.jsonl   every edit, every suggestion shown, every accept
 
-./fim tidy:  collect ─► drop what you changed later ─► judge          (by hand, once your code has settled)
+./fim tidy:  collect ─► judge what changed later ─► judge misses     (by hand, once your code has settled)
 ./fim auto:  tidied records ─► export ─► train 7B ─► compare ─► keep the better 7B, report vs the 30B
 ```
 
 1. **Record.** FIM Local asks the 30B for suggestions the way llama.vscode does (same prompt, cache and other files' code as context) and logs one file per window: each text change, each suggestion with the exact request sent to the model, and each accept (Tab, first line, first word).
 2. **Collect.** Replays your edits to the moment each suggestion was shown, follows that spot until you stop editing it, and records what you wrote there and whether you accepted the suggestion.
-3. **Tidy and judge (`./fim tidy`, by hand).** Run it once your code has settled, for example after a push. A record whose answer (the suggestion you kept, or what you wrote) no longer appears in its file is dropped for good: you changed it later, so it isn't how you write any more. Spaces and line breaks don't count, and nothing is ever replaced, only dropped. Then a larger local model, Qwen4-35B-A3B, looks at every suggestion you didn't keep and marks the ones whose answer could not be guessed from what the model saw. Those are left out of training, so the model isn't taught to guess. It never rewrites your code.
+3. **Tidy and judge (`./fim tidy`, by hand).** Run it once your code has settled, for example after a push. The logs hold every edit, so they also give each file's newest text. A record whose answer (the suggestion you kept, or what you wrote) is still there is kept; spaces and line breaks don't count. Where it is gone, a larger local model, Qwen4-35B-A3B, compares the answer with the file now. Code changes for many reasons (a TODO done and removed, the feature changed, a refactor, an agent), and those keep the record; it is dropped for good only when the same code was rewritten to do the same thing another way, a style fix or a correction. Then the same model looks at every suggestion you didn't keep and marks the ones whose answer could not be guessed from what the model saw. Those are left out of training, so the model isn't taught to guess. It never rewrites your code.
 4. **Export.** The newest 10% of samples are held out for the comparison; the rest is training data.
 5. **Train.** LoRA on the 7B base model with loss only on the part you wrote, fused and converted to GGUF. Each prompt is rebuilt token for token the way llama-server's `/infill` builds it, so training sees what a model sees while you code. Where you kept a 30B suggestion, that suggestion is what the 7B learns: you approved it.
 6. **Compare.** The new 7B, the best 7B so far (the untrained base the first time) and the 30B complete every held-out sample. Where an answer differs from what you wrote, the judge model says whether it does the same thing written differently (`!a.length` for `a.length === 0`); those count as right. The new 7B becomes `out/finetuned.gguf` only if it is at least as often exactly right and closer on average than the best 7B so far; otherwise it is deleted.
@@ -90,7 +90,7 @@ Not recorded and never sent to the model: `.env`, key files, names with "secret"
 ./fim auto
 ```
 
-Once your code has settled (after a push, say), tidy first: `./fim tidy`, or in VS Code "FIM Local: Tidy Records" (it asks for this folder the first time). Rounds, the nightly one too, train only on records the last tidy kept; records that came in since then wait for the next tidy, so nothing is trained until you tidy. While the judge model runs, the completion server is stopped and started again.
+Once your code has settled (after a push, say), tidy first: `./fim tidy`, or in VS Code "FIM Local: Tidy Records" (it asks for this folder the first time). Rounds, the nightly one too, train only on records the last tidy kept; records that came in since then wait for the next tidy, so nothing is trained until you tidy. While the judge model runs, the completion server is stopped and started again. Without the judge model (`--no-judge`), changed records wait for a tidy with it.
 
 `./fim auto` runs one full round as described above. It does nothing until at least 200 new samples have come in since the last round (`--min-new`, or `--force`). While the judge and training need memory it stops the completion server and starts it again at the end, also if something fails. Each round leaves `out/auto/<time>/report.json` and a line in `out/auto/history.jsonl`; its `advice` says whether the fine-tuned 7B or the 30B is closer to your own code (once there are 20 such places in the held-out samples).
 

@@ -2,7 +2,7 @@
 
 Day to day:
   serve      start / stop / status of the completion server FIM Local talks to
-  tidy       by hand, once your code has settled: drop records you changed later, judge the rest
+  tidy       by hand, once your code has settled: the judge model drops answers you rewrote in another style
   auto       one full round on the tidied records: fine-tune the 7B, compare with the 30B
   schedule   run `auto` every night with launchd (off until you install it)
 

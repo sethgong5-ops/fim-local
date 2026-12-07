@@ -19,7 +19,7 @@ import difflib
 import json
 import os
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 from . import secrets
 from .sources import Completion, Event, find_edit_logs, is_code_file_event, read_edit_log, suggestion_from_event
@@ -187,8 +187,11 @@ def _steps(events: List[Event]):
 
 
 def replay(path: str, events: List[Event], settle_ms: int, max_age_ms: int, dedupe: bool,
-           stats: Stats) -> List[Tracker]:
+           stats: Stats, latest: Optional[Dict[str, Tuple[int, str]]] = None) -> List[Tracker]:
+    """latest, if given, gets each file's text at the end of this log, where this log
+    touched the file later than the one already there: {file: (time, text)}."""
     docs: Dict[str, str] = {}
+    touched: Dict[str, int] = {}
     astral: Dict[str, bool] = {}
     suggested: Dict[str, Completion] = {}
     active: List[Tracker] = []
@@ -239,6 +242,7 @@ def replay(path: str, events: List[Event], settle_ms: int, max_age_ms: int, dedu
                         t.finish(docs[f], "file_reloaded")
             docs[f] = e.text or ""
             astral[f] = _has_astral(docs[f])
+            touched[f] = now
             continue
         if f not in docs:
             continue  # no full snapshot of this file yet
@@ -254,6 +258,7 @@ def replay(path: str, events: List[Event], settle_ms: int, max_age_ms: int, dedu
                 docs[f] = doc[:s] + ins + doc[end:]
                 if not astral[f] and _has_astral(ins):
                     astral[f] = True
+            touched[f] = now
         elif e.type == "suggest":
             c = suggestion_from_event(e)
             if c is None:
@@ -298,6 +303,10 @@ def replay(path: str, events: List[Event], settle_ms: int, max_age_ms: int, dedu
     for t in active:
         t.finish(docs[t.file], "recording_end")
         finished.append(t)
+    if latest is not None:
+        for f, text in docs.items():
+            if f not in latest or touched.get(f, 0) >= latest[f][0]:
+                latest[f] = (touched.get(f, 0), text)
     return finished
 
 
@@ -309,6 +318,7 @@ def to_record(t: Tracker) -> dict:
         "completion_id": c.completion_id,
         "timestamp": c.timestamp,
         "filepath": c.filepath or t.file,
+        "logged_file": t.file,  # the file's name in the log
         "accepted": c.accepted,
         "accept_kind": c.accept_kind,
         "outcome": outcome(c.accepted, middle, c.completion),
@@ -334,7 +344,8 @@ def to_record(t: Tracker) -> dict:
 
 
 def collect(edits_dir: str, settle_s: float = 30, max_age_s: float = 600,
-            dedupe: bool = True) -> (List[dict], Stats):
+            dedupe: bool = True, latest: Optional[Dict[str, Tuple[int, str]]] = None) -> (List[dict], Stats):
+    """latest, if given, gets each file's newest text in the logs (see replay)."""
     stats = Stats()
     records: List[dict] = []
     for path in find_edit_logs(edits_dir):
@@ -343,7 +354,7 @@ def collect(edits_dir: str, settle_s: float = 30, max_age_s: float = 600,
         except (ValueError, UnicodeDecodeError):
             continue
         stats.log_files += 1
-        for t in replay(path, events, int(settle_s * 1000), int(max_age_s * 1000), dedupe, stats):
+        for t in replay(path, events, int(settle_s * 1000), int(max_age_s * 1000), dedupe, stats, latest):
             rec = to_record(t)
             if (t.nested and not rec["accepted"]) or t.superseded:
                 stats.skipped_duplicate += 1  # typed over while another suggestion's hole was open
