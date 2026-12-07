@@ -1,19 +1,23 @@
-# Tests, then packs extension/ into a .vsix.
-# - Every push to main (and the Run workflow button): the .vsix is attached to the run
-#   as an artifact named "fim-local-vsix" (Actions tab -> the run -> Artifacts).
-# - A version tag like v0.2.0 (pushed with git, or made by publishing a release on
-#   GitHub): the .vsix is also attached to that release, as a direct download.
-#   The tag must match "version" in extension/package.json.
+# Tests, then packs extension/ into a .vsix and releases it.
+# - Every push to main is released: v<major>.<minor>.<patch>, the patch one higher
+#   than the newest release of that major.minor (the first is v0.2.0). major.minor
+#   come from "version" in extension/package.json: change them there for a bigger
+#   step (0.3.0). Pushes that only change Markdown files are not built or released.
+# - The .vsix is under Assets on the release, and on every run under Artifacts
+#   ("fim-local-vsix"), pull requests included (those are not released).
 name: build
 
 on:
   push:
     branches: [main]
-    tags: ["v*"]
+    paths-ignore: ["**.md"]
   pull_request:
-  release:
-    types: [published]
   workflow_dispatch:
+
+# One run at a time on main, so two quick pushes don't pick the same version.
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -21,6 +25,8 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -36,41 +42,58 @@ jobs:
         working-directory: extension
         run: node --test
 
-      - name: Build the .vsix
-        id: vsix
+      - name: Pick the version
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
+          BASE=$(python3 -c 'import json; print(json.load(open("extension/package.json"))["version"])')
+          VERSION="$BASE"
+          if [ "$GITHUB_EVENT_NAME" != "pull_request" ]; then
+            MM="${BASE%.*}"; PATCH="${BASE##*.}"
+            LAST=$(gh release list --limit 1000 --json tagName --jq '.[].tagName' \
+                   | sed -n "s/^v${MM//./\\.}\.\([0-9][0-9]*\)$/\1/p" | sort -n | tail -n 1)
+            if [ -n "$LAST" ] && [ $((LAST + 1)) -gt "$PATCH" ]; then PATCH=$((LAST + 1)); fi
+            VERSION="$MM.$PATCH"
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Version: $VERSION"
+
+      - name: Build the .vsix
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          p = "extension/package.json"
+          d = json.load(open(p))
+          d["version"] = os.environ["VERSION"]
+          open(p, "w").write(json.dumps(d, indent=2, ensure_ascii=False) + "\n")
+          PY
           python3 scripts/build-vsix.py
-          echo "version=$(python3 -c 'import json; print(json.load(open("extension/package.json"))["version"])')" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         with:
           name: fim-local-vsix
           path: out/*.vsix
           if-no-files-found: error
 
-    outputs:
-      version: ${{ steps.vsix.outputs.version }}
-
   release:
     needs: build
-    if: github.ref_type == 'tag' || github.event_name == 'release'
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:
       contents: write
-    concurrency: release-${{ github.ref_name }}
     steps:
       - uses: actions/download-artifact@v4
         with:
           name: fim-local-vsix
-      - name: Attach the .vsix to the release
+      - name: Publish the release with the .vsix
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TAG: ${{ github.ref_name }}
+          TAG: v${{ needs.build.outputs.version }}
           VERSION: ${{ needs.build.outputs.version }}
         run: |
-          if [ "$TAG" != "v$VERSION" ]; then
-            echo "::error::tag $TAG does not match version $VERSION in extension/package.json (expected v$VERSION)"
-            exit 1
-          fi
-          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "FIM Local $VERSION" --generate-notes
-          gh release upload "$TAG" fim-local-*.vsix --clobber
+          gh release create "$TAG" fim-local-*.vsix --target "$GITHUB_SHA" \
+            --title "FIM Local $VERSION" --generate-notes
