@@ -55,7 +55,7 @@ sh scripts/setup.sh
 - 已经有 7B 基础模型：`--model-dir /path/to/Qwen2.5-Coder-7B`（Hugging Face 格式的文件夹）。
 - 已经有 judge 模型：`--judge-dir /path/to/Qwen4-35B-A3B-GGUF`。不要它：`--no-judge`（之后每轮用全部样本训练）。
 - 内存紧：`JUDGE_QUANT=UD-Q3_K_XL sh scripts/setup.sh`。
-- 这台机器不能下载：在另一台 Mac 上运行 `sh scripts/make-offline-bundle.sh ~/fim-bundle`，把这个文件夹拷过来，再运行 `sh scripts/setup.sh --offline ~/fim-bundle`。两台机器的 Python 小版本要一致（默认 3.12）。
+- 这台 Mac 没有网络：在有网络的 Mac 上运行 `sh scripts/make-offline-bundle.sh ~/fim-bundle`，把这个文件夹拷过来，再运行 `sh scripts/setup.sh --offline ~/fim-bundle`。两台机器的 Python 小版本要一致（默认 3.12）。
 
 ### 2. 安装 FIM Local
 

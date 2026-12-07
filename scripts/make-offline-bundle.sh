@@ -1,6 +1,6 @@
 #!/bin/sh
-# Run on a Mac with internet access; copy the folder to the machine that may
-# not download anything, then run there:  sh scripts/setup.sh --offline DIR
+# Run on a Mac with internet access; copy the folder to a Mac without it,
+# then run there:  sh scripts/setup.sh --offline DIR
 #
 #   scripts/make-offline-bundle.sh DIR [--model-dir PATH] [--python 3.12] [--no-judge]
 #

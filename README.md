@@ -55,7 +55,7 @@ Everything goes inside this folder: `.venv` (training), `.venv-convert` (GGUF co
 - Have the 7B base model already: `--model-dir /path/to/Qwen2.5-Coder-7B` (the Hugging Face folder).
 - Have the judge model already: `--judge-dir /path/to/Qwen4-35B-A3B-GGUF`. Skip it: `--no-judge` (rounds then train on every sample).
 - Less memory: `JUDGE_QUANT=UD-Q3_K_XL sh scripts/setup.sh`.
-- The machine must not download anything: on another Mac run `sh scripts/make-offline-bundle.sh ~/fim-bundle`, copy that folder over, and run `sh scripts/setup.sh --offline ~/fim-bundle`. Both need the same Python minor version (3.12 by default).
+- No internet on this Mac: on a Mac that has it, run `sh scripts/make-offline-bundle.sh ~/fim-bundle`, copy that folder over, and run `sh scripts/setup.sh --offline ~/fim-bundle`. Both need the same Python minor version (3.12 by default).
 
 ### 2. Install FIM Local
 
