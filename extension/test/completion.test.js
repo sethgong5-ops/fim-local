@@ -210,6 +210,12 @@ test("only the lines the model is sure of are kept", () => {
   assert.deepStrictEqual(getConfidentCompletions(unsureEnd, 0.4).texts, []);
   const stop = { ...answer(["x", 0.9]), completion_probabilities: [{ token: "x", logprob: Math.log(0.9) }, { token: "", logprob: Math.log(0.01) }] };
   assert.deepStrictEqual(getConfidentCompletions(stop, 0.4).texts, ["x"]); // the stop token after the text
+  // "中" split over two tokens: the server sends the first one's text cut to "", its bytes whole
+  const zh = { content: "// 中\nz", completion_probabilities: [
+    { token: "// ", bytes: [47, 47, 32], logprob: Math.log(0.9) }, { token: "", bytes: [228, 184], logprob: Math.log(0.9) },
+    { token: "中", bytes: [173], logprob: Math.log(0.9) }, { token: "\n", bytes: [10], logprob: Math.log(0.9) },
+    { token: "z", bytes: [122], logprob: Math.log(0.9) }, { token: "", bytes: [], logprob: Math.log(0.01) }] };
+  assert.deepStrictEqual(getConfidentCompletions(zh, 0.4).texts, ["// 中\nz"]);
   assert.deepStrictEqual(getConfidentCompletions({ content: "x" }, 0.4), { texts: ["x"], raw: ["x"], confidence: [null] }); // no probabilities
   const post = { content: "q", completion_probabilities: [{ token: "q", prob: 0.3 }] }; // post_sampling_probs form
   assert.deepStrictEqual(getConfidentCompletions(post, 0.4).texts, []);

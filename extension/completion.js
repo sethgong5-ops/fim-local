@@ -181,15 +181,19 @@ function confidentPart(item, minConfidence) {
   const content = (item && item.content) || "";
   const probs = item && (item.completion_probabilities || item.probs);
   if (!(minConfidence > 0) || !Array.isArray(probs) || probs.length === 0) return { text: content, confidence: null };
+  // Counted in UTF-8 bytes: llama-server cuts a token's text where it splits a character.
+  const total = Buffer.byteLength(content, "utf8");
   const mins = [1];
   let line = 0;
   let seen = 0;
   for (const p of probs) {
-    if (seen >= content.length) break; // a stop token after the text
-    const prob = typeof p.prob === "number" ? p.prob : typeof p.logprob === "number" ? Math.exp(p.logprob) : 1;
+    if (seen >= total) break; // a stop token after the text
     const tok = typeof p.token === "string" ? p.token : "";
+    const n = Array.isArray(p.bytes) ? p.bytes.length : Buffer.byteLength(tok, "utf8");
+    if (n === 0) continue; // a token with no text (end of text)
+    const prob = typeof p.prob === "number" ? p.prob : typeof p.logprob === "number" ? Math.exp(p.logprob) : 1;
     mins[line] = Math.min(mins[line], prob); // a token ending a line counts for that line
-    seen += tok.length;
+    seen += n;
     for (let k = tok.split("\n").length - 1; k > 0; k--) mins[++line] = 1;
   }
   const lines = content.split("\n");
