@@ -149,7 +149,9 @@ def render_infill(infill: dict) -> str:
 @dataclass
 class Stats:
     log_files: int = 0
-    suggested: int = 0  # suggestions shown
+    suggested: int = 0  # suggestions shown, and ones held back as unsure
+    hidden: int = 0  # records whose suggestion was held back as unsure
+    hidden_typed_same: int = 0  # ... where you then wrote exactly what was held back (the bar may be too high)
     suggest_unmatched: int = 0  # ... whose request did not fit the text at that point
     accepts_logged: int = 0
     skipped_duplicate: int = 0  # shown while typing inside another suggestion's spot, not accepted,
@@ -336,6 +338,8 @@ def to_record(t: Tracker) -> dict:
         "nested": t.nested,
         "shown": c.shown,
         "cached": c.cached,
+        "hidden": c.hidden,
+        "confidence": c.confidence,
         "infill": c.infill,
         "completions": c.completions,
         "indent_in_hole": t.cur_rel,  # leading indentation that was on the line already
@@ -367,6 +371,9 @@ def collect(edits_dir: str, settle_s: float = 30, max_age_s: float = 600,
                 stats.dropped_secret += 1
                 continue
             stats.by_outcome[rec["outcome"]] = stats.by_outcome.get(rec["outcome"], 0) + 1
+            if rec["hidden"]:
+                stats.hidden += 1
+                stats.hidden_typed_same += rec["outcome"] == "rejected_but_typed_same"
             records.append(rec)
     stats.kept = len(records)
     records.sort(key=lambda r: r["timestamp"])

@@ -81,6 +81,8 @@ With the VS Code Neovim extension these keys work in insert mode only; in normal
 
 Keys while a suggestion shows: **Tab** accepts it, **Shift+Tab** its first line, **Ctrl+Right** (Cmd+Right on a Mac) its first word, **Alt+]** and **Alt+[** switch suggestions, **Ctrl+L** asks for one. The status bar item turns completions off, pauses recording or opens the log folder.
 
+Only what the model is sure of is shown. A line is cut, with everything after it, when any of its tokens had a probability below `fimLocal.completions.minConfidence` (default 0.4); an unsure first line means no suggestion at all (0 shows everything). Held-back suggestions are still recorded, as `hidden`: `./fim collect` counts how often you then wrote exactly what was held back (`hidden_typed_same`). If that's often, lower the setting.
+
 Not recorded and never sent to the model: `.env`, key files, names with "secret" or "credential" (`fimLocal.record.exclude`). Terminals and files over 1 MB aren't recorded.
 
 ### 5. Fine-tune

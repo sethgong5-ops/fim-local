@@ -28,6 +28,7 @@ function readConfig() {
     max_line_suffix: Number(c.get("completions.maxLineSuffix") ?? 8),
     max_parallel_completions: Number(c.get("completions.parallel") ?? 3),
     max_cache_keys: Number(c.get("completions.cacheSize") ?? 250),
+    min_confidence: Number(c.get("completions.minConfidence") ?? 0.4),
     ring_n_chunks: Number(c.get("context.chunks") ?? 16),
     ring_chunk_size: Number(c.get("context.chunkLines") ?? 64),
     ring_scope: Number(c.get("context.scopeLines") ?? 1024),

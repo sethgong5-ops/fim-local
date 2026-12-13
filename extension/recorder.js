@@ -18,7 +18,9 @@
 //        "request":{"input_prefix","input_suffix","prompt","n_indent","extra":[chunk ids]},
 //        "same":[keys of request left out because they equal this file's previous suggest],
 //        "completions":[suggestions after llama.vscode's trimming, indentation as the model wrote it],
-//        "shown":[the inline items offered: completions without the indentation already on the line]}
+//        "shown":[the inline items offered: completions without the indentation already on the line],
+//        "hidden":true when nothing was shown because the model was unsure (completions = what it wrote),
+//        "confidence":[lowest token probability on each completion's first line]}
 //        offset = cursor in UTF-16 code units, in the text as it is at this point in the log
 //   {"type":"accept","t","file","id","kind","index","text"}
 //        kind "full" (Tab), "line" or "word"; index into shown; text = what was inserted
@@ -177,6 +179,8 @@ function createRecorder(vscode, opts) {
       if (same.length) ev.same = same;
       ev.completions = s.completions;
       ev.shown = s.shown;
+      if (s.hidden) ev.hidden = true;
+      if (Array.isArray(s.confidence) && s.confidence.some((c) => c !== null)) ev.confidence = s.confidence;
       write(ev);
     },
     // a: {id, doc, kind: "full"|"line"|"word", index, text}

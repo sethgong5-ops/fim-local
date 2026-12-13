@@ -25,7 +25,7 @@ test("only loopback http endpoints are accepted", () => {
 test("payload matches llama.vscode", () => {
   const cfg = { n_predict: 128, max_parallel_completions: 3, t_max_prompt_ms: 500, t_max_predict_ms: 500 };
   assert.deepStrictEqual(requestPayload(cfg, false, "P\n", "S\n", [], "x", 2), {
-    id_slot: 0, input_prefix: "P\n", input_suffix: "S\n", input_extra: [], prompt: "x", n_predict: 128, n_cmpl: 3,
+    id_slot: 0, input_prefix: "P\n", input_suffix: "S\n", input_extra: [], prompt: "x", n_predict: 128, n_cmpl: 3, n_probs: 1,
     top_k: 40, top_p: 0.99, stream: false, samplers: ["top_k", "top_p", "infill"], cache_prompt: true,
     t_max_prompt_ms: 500, t_max_predict_ms: 500, n_indent: 2,
   });

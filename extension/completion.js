@@ -172,10 +172,48 @@ class ExtraContext {
   }
 }
 
-function getComplFromContent(data) {
-  if (data && !Array.isArray(data) && "content" in data) return [data.content ?? ""];
-  if (Array.isArray(data) && data.length > 0) return Array.from(new Set(data.map((c) => c.content ?? "")));
-  return [];
+// The lines of one /infill result that the model was sure of. A line counts as sure
+// when every token on it had at least `minConfidence` probability; the suggestion is
+// cut before the first line that wasn't, so an unsure first line means no suggestion.
+// confidence: the lowest token probability on the first line (null when the server
+// sent no probabilities, or minConfidence is 0: then nothing is cut).
+function confidentPart(item, minConfidence) {
+  const content = (item && item.content) || "";
+  const probs = item && (item.completion_probabilities || item.probs);
+  if (!(minConfidence > 0) || !Array.isArray(probs) || probs.length === 0) return { text: content, confidence: null };
+  const mins = [1];
+  let line = 0;
+  let seen = 0;
+  for (const p of probs) {
+    if (seen >= content.length) break; // a stop token after the text
+    const prob = typeof p.prob === "number" ? p.prob : typeof p.logprob === "number" ? Math.exp(p.logprob) : 1;
+    const tok = typeof p.token === "string" ? p.token : "";
+    mins[line] = Math.min(mins[line], prob); // a token ending a line counts for that line
+    seen += tok.length;
+    for (let k = tok.split("\n").length - 1; k > 0; k--) mins[++line] = 1;
+  }
+  const lines = content.split("\n");
+  let keep = 0;
+  while (keep < lines.length && (mins[keep] ?? 1) >= minConfidence) keep++;
+  return { text: lines.slice(0, keep).join("\n"), confidence: Math.round(mins[0] * 1000) / 1000 };
+}
+
+// The suggestions to show (cut to what the model was sure of, empty ones and repeats
+// dropped), every suggestion as the model wrote it, and each one's confidence.
+function getConfidentCompletions(data, minConfidence) {
+  const items = Array.isArray(data) ? data : data && "content" in data ? [data] : [];
+  const texts = [];
+  const raw = [];
+  const confidence = [];
+  for (const it of items) {
+    const r = (it && it.content) || "";
+    if (raw.includes(r)) continue;
+    const c = confidentPart(it, minConfidence);
+    raw.push(r);
+    confidence.push(c.confidence);
+    if (c.text.trim() !== "" && !texts.includes(c.text)) texts.push(c.text);
+  }
+  return { texts, raw, confidence };
 }
 
 // opts: {getCfg, server, recorder, isEnabled(doc), status:{thinking(), done(cached)}, onError(err)}
@@ -256,7 +294,7 @@ function createCompletion(vscode, opts) {
     const key = cache.getHash(fPrefix + "|" + inputSuffix + "|" + fPrompt);
     if (cache.get(key) !== undefined) return;
     const data = await server.getFIMCompletion(fPrefix, inputSuffix, fPrompt, extra.chunks, prompt.length - prompt.trimStart().length);
-    const comps = getComplFromContent(data);
+    const comps = getConfidentCompletions(data, cfg.min_confidence).texts;
     if (!comps.some((c) => c.trim() !== "")) return;
     cache.put(key, comps.map((c) => {
       const l = c.split(/\r?\n/);
@@ -308,14 +346,26 @@ function createCompletion(vscode, opts) {
       const hashKey = cache.getHash(inputPrefix + "|" + inputSuffix + "|" + prompt);
       let completions = getCachedCompletion(hashKey, inputPrefix, inputSuffix, prompt);
       const cached = !isForcedNewRequest && completions !== undefined;
+      let fresh = null;
       if (!cached) {
         isForcedNewRequest = false;
         if (token.isCancellationRequested) return null;
         status.thinking();
-        completions = getComplFromContent(await server.getFIMCompletion(inputPrefix, inputSuffix, prompt, chunks, nindent));
+        fresh = getConfidentCompletions(
+          await server.getFIMCompletion(inputPrefix, inputSuffix, prompt, chunks, nindent), cfg.min_confidence);
+        completions = fresh.texts;
       }
+      const request = { input_prefix: inputPrefix, input_suffix: inputSuffix, prompt, n_indent: nindent, input_extra: chunks };
+      // Held back as unsure: nothing shown, but logged, since what you write here
+      // is still a training example and tells whether the bar is set right.
+      const logHidden = () => {
+        if (fresh && fresh.raw.some((r) => r.trim() !== "") && !token.isCancellationRequested)
+          recorder.onSuggest({ id: String(nextId++), doc: document, offset: document.offsetAt(position), cached: false,
+                               request, completions: fresh.raw.map((r) => r.replace(/\n+$/, "")), shown: [], hidden: true, confidence: fresh.confidence });
+      };
       if (!completions || completions.length === 0) {
         status.done(cached);
+        logHidden();
         return [];
       }
 
@@ -329,7 +379,7 @@ function createCompletion(vscode, opts) {
         if (firstLines.length === 0) firstLines = lines;
       }
       status.done(cached);
-      if (kept.length === 0) return [];
+      if (kept.length === 0) return []; // only repeats of the code around it: not a suggestion at all
       if (!cached) cache.put(hashKey, kept);
 
       const id = String(nextId++);
@@ -344,9 +394,10 @@ function createCompletion(vscode, opts) {
           doc: document,
           offset: document.offsetAt(position),
           cached,
-          request: { input_prefix: inputPrefix, input_suffix: inputSuffix, prompt, n_indent: nindent, input_extra: chunks },
+          request,
           completions: kept,
           shown,
+          confidence: fresh ? fresh.confidence : undefined,
         });
       }
 
@@ -431,6 +482,6 @@ module.exports = {
   LRUCache,
   ExtraContext,
   jaccardSimilarity,
-  getComplFromContent,
+  getConfidentCompletions,
   removeLeadingSpaces,
 };

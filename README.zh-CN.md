@@ -81,6 +81,8 @@ python3 scripts/build-vsix.py
 
 有建议时：**Tab** 全部采纳，**Shift+Tab** 采纳第一行，**Ctrl+→**（Mac 上 Cmd+→）采纳第一个词，**Alt+]** / **Alt+[** 切换建议，**Ctrl+L** 主动要一条。点状态栏可以关掉补全、暂停记录或打开日志文件夹。
 
+只显示模型有把握的部分：一行里只要有一个 token 的概率低于 `fimLocal.completions.minConfidence`（默认 0.4），这一行和后面的都不显示；第一行就没把握，就什么都不显示（设成 0 全部显示）。没显示的建议照样记下，标为 `hidden`：`./fim collect` 会统计你后来写的和被藏掉的那条一字不差的次数（`hidden_typed_same`），次数多就把这个值调低。
+
 不记录、也不发给模型的：`.env`、密钥文件、名字里有 "secret" 或 "credential" 的文件（`fimLocal.record.exclude`）。终端和超过 1 MB 的文件不记录。
 
 ### 5. 微调

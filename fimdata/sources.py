@@ -34,6 +34,8 @@ class Completion:
     shown: Optional[List[str]] = None  # inline items as offered (without the line's indentation)
     accept_kind: Optional[str] = None  # "full" (Tab), "line" or "word" when accepted
     cached: Optional[bool] = None  # served from the extension's cache, not a new request
+    hidden: bool = False  # not shown: the model was unsure (completion = what it wrote)
+    confidence: Optional[List[Optional[float]]] = None  # lowest token probability on each first line
 
 
 @dataclass
@@ -124,6 +126,8 @@ def read_edit_log(path: str) -> List[Event]:
                     "completions": [c for c in ev.get("completions") or [] if isinstance(c, str)],
                     "shown": [c for c in ev.get("shown") or [] if isinstance(c, str)],
                     "cached": bool(ev.get("cached")),
+                    "hidden": bool(ev.get("hidden")),
+                    "confidence": ev.get("confidence") if isinstance(ev.get("confidence"), list) else None,
                 }))
             elif typ == "accept":
                 seq += 1
@@ -164,6 +168,8 @@ def suggestion_from_event(e: Event) -> Optional[Completion]:
         ws_tail=(prompt == ""),
         shown=d.get("shown"),
         cached=d.get("cached"),
+        hidden=bool(d.get("hidden")),
+        confidence=d.get("confidence"),
     )
 
 

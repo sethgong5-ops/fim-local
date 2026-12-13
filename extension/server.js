@@ -54,6 +54,7 @@ function requestPayload(cfg, noPredict, inputPrefix, inputSuffix, chunks, prompt
     prompt,
     n_predict: cfg.n_predict,
     n_cmpl: cfg.max_parallel_completions,
+    n_probs: 1, // each token's probability, so unsure lines can be left out
     ...DEFAULT_PARAMS,
     t_max_prompt_ms: cfg.t_max_prompt_ms,
     t_max_predict_ms: cfg.t_max_predict_ms,

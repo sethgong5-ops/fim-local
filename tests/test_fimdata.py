@@ -169,6 +169,18 @@ class CollectTests(unittest.TestCase):
         recs_all, _ = self.run_sim(s, dedupe=False)
         self.assertEqual(len(recs_all), 3)
 
+    def test_a_held_back_suggestion_is_still_a_record(self):
+        s = Sim(BASE)
+        s.suggest(CUR, ["  return a + b;"])
+        s.events[-1].update(shown=[], hidden=True, confidence=[0.21])
+        s.type_chars(CUR, "return a + b;")
+        s.wait(40)
+        s.tick()
+        recs, st = self.run_sim(s)
+        self.assertEqual((recs[0]["hidden"], recs[0]["confidence"], recs[0]["outcome"]),
+                         (True, [0.21], "rejected_but_typed_same"))
+        self.assertEqual((st.hidden, st.hidden_typed_same), (1, 1))  # it would have been right
+
     def test_second_of_several_suggestions_accepted(self):
         s = Sim(BASE)
         sid = s.suggest(CUR, ["  return 0;", "  return a + b;"])

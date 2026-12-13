@@ -165,6 +165,13 @@
           "default": 3,
           "description": "Suggestions per request (llama-server n_cmpl, 1-4). Switch between them with Alt+] and Alt+[."
         },
+        "fimLocal.completions.minConfidence": {
+          "type": "number",
+          "default": 0.4,
+          "minimum": 0,
+          "maximum": 1,
+          "description": "Show only the lines the model is sure of: a line is cut, with everything after it, when any of its tokens had a lower probability than this. An unsure first line means no suggestion. 0 shows everything."
+        },
         "fimLocal.completions.cacheSize": {
           "type": "number",
           "default": 250,

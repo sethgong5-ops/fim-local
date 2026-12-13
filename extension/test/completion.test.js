@@ -1,7 +1,7 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert");
-const { createCompletion, LRUCache, jaccardSimilarity, getComplFromContent } = require("../completion.js");
+const { createCompletion, LRUCache, jaccardSimilarity, getConfidentCompletions } = require("../completion.js");
 
 class Position {
   constructor(line, character) {
@@ -54,7 +54,7 @@ const CFG = {
   max_parallel_completions: 3, max_cache_keys: 250, ring_n_chunks: 16, ring_chunk_size: 64, ring_scope: 1024,
 };
 
-function setup(answer) {
+function setup(answer, cfg = CFG) {
   const calls = [];
   const events = [];
   const errors = [];
@@ -71,7 +71,7 @@ function setup(answer) {
     onSuggest: (s) => events.push({ type: "suggest", ...s }),
     onAccept: (a) => events.push({ type: "accept", ...a }),
   };
-  const c = createCompletion(vscode, { getCfg: () => CFG, server, recorder, isEnabled: () => true, onError: (e) => errors.push(e) });
+  const c = createCompletion(vscode, { getCfg: () => cfg, server, recorder, isEnabled: () => true, onError: (e) => errors.push(e) });
   return { c, calls, events, errors };
 }
 
@@ -191,6 +191,36 @@ test("helpers", () => {
   assert.deepStrictEqual(lru.get("a"), ["1"]);
   assert.strictEqual(jaccardSimilarity(["a", "b"], ["a", "b"]), 1);
   assert.strictEqual(jaccardSimilarity(["a"], ["b"]), 0);
-  assert.deepStrictEqual(getComplFromContent({ content: "x" }), ["x"]);
-  assert.deepStrictEqual(getComplFromContent([{ content: "x" }, { content: "x" }, { content: "y" }]), ["x", "y"]);
+  assert.deepStrictEqual(getConfidentCompletions({ content: "x" }).texts, ["x"]);
+  assert.deepStrictEqual(getConfidentCompletions([{ content: "x" }, { content: "x" }, { content: "y" }]).texts, ["x", "y"]);
+});
+
+// One token per entry: [text, probability], as llama-server sends with n_probs.
+const answer = (...toks) => ({
+  content: toks.map((t) => t[0]).join(""),
+  completion_probabilities: toks.map(([token, p]) => ({ token, logprob: Math.log(p) })),
+});
+
+test("only the lines the model is sure of are kept", () => {
+  const sure = answer(["a", 0.9], ["();", 0.8], ["\n", 0.9], ["b", 0.2], ["();", 0.9], ["\n", 0.9], ["c", 0.9]);
+  assert.deepStrictEqual(getConfidentCompletions(sure, 0.4), { texts: ["a();"], raw: ["a();\nb();\nc"], confidence: [0.8] });
+  assert.deepStrictEqual(getConfidentCompletions(sure, 0.1).texts, ["a();\nb();\nc"]);
+  assert.deepStrictEqual(getConfidentCompletions(sure, 0).texts, ["a();\nb();\nc"]); // 0: everything
+  const unsureEnd = answer(["x", 0.9], [";", 0.9], ["\n", 0.3], ["y", 0.9]); // unsure where the line ends
+  assert.deepStrictEqual(getConfidentCompletions(unsureEnd, 0.4).texts, []);
+  const stop = { ...answer(["x", 0.9]), completion_probabilities: [{ token: "x", logprob: Math.log(0.9) }, { token: "", logprob: Math.log(0.01) }] };
+  assert.deepStrictEqual(getConfidentCompletions(stop, 0.4).texts, ["x"]); // the stop token after the text
+  assert.deepStrictEqual(getConfidentCompletions({ content: "x" }, 0.4), { texts: ["x"], raw: ["x"], confidence: [null] }); // no probabilities
+  const post = { content: "q", completion_probabilities: [{ token: "q", prob: 0.3 }] }; // post_sampling_probs form
+  assert.deepStrictEqual(getConfidentCompletions(post, 0.4).texts, []);
+});
+
+test("an unsure suggestion is not shown but is recorded as hidden", async () => {
+  const d = doc("function f() {\n  ret\n}\n");
+  const { c, events } = setup(answer(["urn", 0.2], [" 1;", 0.9]), { ...CFG, min_confidence: 0.4 });
+  const items = await c.provideInlineCompletionItems(d, new Position(1, 5), auto, live());
+  assert.deepStrictEqual(items, []);
+  assert.strictEqual(events.length, 1);
+  assert.deepStrictEqual([events[0].hidden, events[0].shown, events[0].completions, events[0].confidence], [true, [], ["urn 1;"], [0.2]]);
+  await settle();
 });
