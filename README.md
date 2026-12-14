@@ -1,6 +1,6 @@
 # fim-data
 
-Local Tab completion in VS Code that learns from how **you** write code.
+Local Tab completion in VS Code or Neovim that learns from how **you** write code.
 
 [中文说明](README.zh-CN.md)
 
@@ -66,6 +66,16 @@ python3 scripts/build-vsix.py
 This writes `out/fim-local-0.2.0.vsix` with Python alone (no npm, no download). In VS Code run "Extensions: Install from VSIX..." and pick it. Disable llama.vscode or Continue's autocomplete if you have them, or you get two sets of suggestions.
 
 Or download a ready-made one: every push to `main` is released, so the latest release has `fim-local-<version>.vsix` under Assets. The patch number goes up by one each time; for a bigger step, change major.minor in `extension/package.json` (to 0.3.0, say).
+
+**Neovim (0.10 or newer, with curl):** this repository is also a Neovim plugin. With lazy.nvim, point it at your clone, so the plugin and `./fim` are the same version:
+
+```lua
+{ dir = "~/fim-local", main = "fim_local", opts = {} }
+```
+
+Without lazy.nvim, add the folder to `runtimepath` and call `require("fim_local").setup({})`. Requests, the confidence bar and the log format are the same as in VS Code, and logs go to `~/fim-edit-logs` too, so `./fim collect` reads both. Settings go in `opts`; the names are at the top of `lua/fim_local/init.lua`, for example `min_confidence = 0.4`, `record = { exclude = { "*.env" } }`, `filetypes = { markdown = false }`.
+
+In insert mode, while a suggestion shows: **Tab** accepts it, **Shift+Tab** its first line, **Ctrl+Right** its first word, **Alt+]** and **Alt+[** switch, **Ctrl+L** asks for one; with no suggestion the keys do what they did before. `:FimLocal off` / `on` turns completions off and on, `:FimLocal pause` / `resume` pauses recording, `:FimLocal log` shows the log file. For a status line, use `require("fim_local").status()`. If nvim-cmp, blink.cmp or similar map Tab in the buffer themselves, theirs wins; pick other keys in `opts.keymaps`.
 
 ### 3. Start the completion server
 
@@ -151,6 +161,7 @@ Known limits: VS Code's own partial-accept buttons (in the hover toolbar) don't 
 fim                   the one command (./fim --help)
 fimdata/              the Python behind it (standard library only, except training)
 extension/            FIM Local: completion.js (from llama.vscode), recorder.js, server.js, extension.js
+lua/fim_local/        the Neovim version: init.lua, core.lua, recorder.lua
 scripts/              setup.sh, make-offline-bundle.sh, build-vsix.py
 .github/workflows/    build.yml: tests, builds the .vsix, releases every push to main
 requirements/         pinned packages for training and for GGUF conversion
@@ -163,6 +174,8 @@ tests/
 python3 -m unittest discover -s tests
 cd extension && node --test
 ```
+
+With Neovim 0.10 or newer installed, the Python tests also run the Neovim tests in `tests/nvim/`: headless Neovim against a fake llama-server shows and accepts a suggestion, and the log, replayed with collect's code, must give exactly the saved file.
 
 With Node installed, the Python tests also drive the real extension code through a short session and pair its log. With mlx-lm installed (`.venv/bin/python -m unittest discover -s tests`), they also build a tiny model and check that loss covers only the middle and that training runs. Tested with mlx-lm 0.32.2 and llama.cpp v1.1.1; the setup scripts so far on Linux only, and the 30B not yet loaded anywhere.
 

@@ -1,6 +1,6 @@
 # fim-data
 
-在 VS Code 里用本地 Tab 补全，并让它从**你自己**的写法里学习。
+在 VS Code 或 Neovim 里用本地 Tab 补全，并让它从**你自己**的写法里学习。
 
 [English](README.md)
 
@@ -66,6 +66,16 @@ python3 scripts/build-vsix.py
 只用 Python 生成 `out/fim-local-0.2.0.vsix`（不需要 npm，不下载东西）。在 VS Code 里运行 "Extensions: Install from VSIX..." 选它。如果装了 llama.vscode 或 Continue 的自动补全，先停用，不然会出现两套建议。
 
 也可以直接下载现成的：`main` 每次更新都会自动发版，最新 Release 的 Assets 里就有 `fim-local-<版本>.vsix`。每次补丁号加一；想升次版本号，就把 `extension/package.json` 里的版本改成比如 0.3.0。
+
+**Neovim（0.10 以上，需要 curl）：** 这个仓库本身就是一个 Neovim 插件。用 lazy.nvim 的话，指向你 clone 下来的这个文件夹，插件和 `./fim` 就是同一版：
+
+```lua
+{ dir = "~/fim-local", main = "fim_local", opts = {} }
+```
+
+不用 lazy.nvim：把这个文件夹加进 `runtimepath`，再调用 `require("fim_local").setup({})`。请求、置信度门槛和日志格式都和 VS Code 版一样，日志也写到 `~/fim-edit-logs`，`./fim collect` 两边的一起读。设置写在 `opts` 里，名字见 `lua/fim_local/init.lua` 开头，比如 `min_confidence = 0.4`、`record = { exclude = { "*.env" } }`、`filetypes = { markdown = false }`。
+
+插入模式下有建议时：**Tab** 全部采纳，**Shift+Tab** 采纳第一行，**Ctrl+→** 采纳第一个词，**Alt+]** / **Alt+[** 切换，**Ctrl+L** 主动要一条；没有建议时这些键照旧。`:FimLocal off`／`on` 开关补全，`:FimLocal pause`／`resume` 暂停记录，`:FimLocal log` 显示日志文件。状态栏可以放 `require("fim_local").status()`。nvim-cmp、blink.cmp 这类插件如果在缓冲区里自己映射了 Tab，会盖过 FIM Local，可以在 `opts.keymaps` 里换个键。
 
 ### 3. 启动补全服务
 
@@ -151,6 +161,7 @@ python3 scripts/build-vsix.py
 fim                   唯一的命令（./fim --help）
 fimdata/              它背后的 Python（除训练外只用标准库）
 extension/            FIM Local：completion.js（来自 llama.vscode）、recorder.js、server.js、extension.js
+lua/fim_local/        Neovim 版：init.lua、core.lua、recorder.lua
 scripts/              setup.sh、make-offline-bundle.sh、build-vsix.py
 .github/workflows/    build.yml：跑测试、打包 .vsix，main 每次更新自动发版
 requirements/         训练和 GGUF 转换用的固定版本依赖
@@ -163,6 +174,8 @@ tests/
 python3 -m unittest discover -s tests
 cd extension && node --test
 ```
+
+装了 Neovim 0.10 以上的话，Python 测试还会跑 `tests/nvim/` 里 Neovim 版的测试：在无界面的 Neovim 里接一个假的 llama-server，显示、采纳一条建议，再用 collect 的代码重放日志，检查和存下的文件一字不差。
 
 装了 Node 的话，Python 测试还会用真实的插件代码跑一小段会话并配对它的日志。装了 mlx-lm 的话（`.venv/bin/python -m unittest discover -s tests`），还会建一个很小的模型，检查损失只算中间部分、训练能跑通。测试时用的是 mlx-lm 0.32.2 和 llama.cpp v1.1.1；安装脚本目前只在 Linux 上试过，30B 还没在任何地方实际加载过。
 
