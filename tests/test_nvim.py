@@ -66,12 +66,15 @@ class NvimTests(unittest.TestCase):
                 fh.write("def f():\n    \n")
             logs = os.path.join(d, "logs")
             try:
-                self.run_nvim("tests/nvim/e2e.lua", logs, f"http://127.0.0.1:{srv.server_port}", src)
+                out = self.run_nvim("tests/nvim/e2e.lua", logs, f"http://127.0.0.1:{srv.server_port}", src)
             finally:
                 srv.shutdown()
                 srv.server_close()
 
-            path, req = next((p, b) for p, b in seen if b.get("n_predict"))
+            asks = [(p, b) for p, b in seen if b.get("n_predict")]
+            self.assertTrue(asks, "no completion request reached the server.\nNeovim said:\n" + out +
+                            "\nRequests seen:\n" + json.dumps(seen, ensure_ascii=False)[:4000])
+            path, req = asks[0]
             self.assertEqual(path, "/infill")
             self.assertEqual(req["n_probs"], 1)
             self.assertEqual(req["input_extra"], [])
