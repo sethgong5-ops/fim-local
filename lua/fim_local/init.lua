@@ -79,7 +79,8 @@ local function post(body, cb)
     return nil
   end
   local ok, obj = pcall(vim.system,
-    { "curl", "-sS", "--noproxy", "*", "--max-time", "30", "-H", "Content-Type: application/json",
+    -- --disable must come first: it keeps ~/.curlrc from changing what curl prints.
+    { "curl", "--disable", "-sS", "--noproxy", "*", "--max-time", "30", "-H", "Content-Type: application/json",
       "--data-binary", "@-", "-w", "\n%{http_code}", url },
     { stdin = core.encode(body), text = true },
     function(res)
@@ -224,29 +225,54 @@ local function hide()
   shown = nil
 end
 
+-- Tabs in s as spaces, for text that starts at screen column w (0-based).
+local function expand_tabs(s, w, ts)
+  if not s:find("\t", 1, true) then return s end
+  local out = {}
+  for seg, tab in s:gmatch("([^\t]*)(\t?)") do
+    out[#out + 1] = seg
+    w = w + vim.fn.strdisplaywidth(seg, w)
+    if tab ~= "" then
+      local n = ts - w % ts
+      out[#out + 1] = string.rep(" ", n)
+      w = w + n
+    end
+  end
+  return table.concat(out)
+end
+
+-- A line of chunks without empty ones. Since Neovim 0.13 an empty last chunk in a
+-- virtual line stretches its highlight to the end of the screen line.
+local function chunks(...)
+  local out = {}
+  for _, c in ipairs({ ... }) do
+    if c[1] ~= "" then out[#out + 1] = c end
+  end
+  return out
+end
+
 local function render()
   if not shown then return end
   local buf = shown.buf
   api.nvim_buf_clear_namespace(buf, ns, 0, -1)
-  local text = shown.items[shown.index]
-  local tab = string.rep(" ", vim.bo[buf].tabstop)
-  local lines = core.split_lines(text)
-  for i, l in ipairs(lines) do lines[i] = l:gsub("\t", tab) end
+  local lines = core.split_lines(shown.items[shown.index])
   local info = #shown.items > 1 and string.format("  (%d/%d)", shown.index, #shown.items) or ""
-  local opts = { virt_text = { { lines[1], "FimLocalSuggestion" } }, hl_mode = "combine" }
-  if vim.fn.has("nvim-0.10") == 1 then
-    opts.virt_text_pos = "inline"
-  else
-    opts.virt_text_pos = "overlay"
-  end
+  local hl, hl_info = "FimLocalSuggestion", "FimLocalInfo"
+  local opts = { virt_text_pos = "inline", hl_mode = "combine" }
+  -- Inline text is drawn as is, so line up its tabs here; virtual lines lay out tabs
+  -- by 'tabstop' themselves.
+  local cur = api.nvim_buf_get_lines(buf, shown.row - 1, shown.row, false)[1] or ""
+  local first = expand_tabs(lines[1], vim.fn.strdisplaywidth(cur:sub(1, shown.col)), vim.bo[buf].tabstop)
   if #lines > 1 then
+    opts.virt_text = chunks({ first, hl })
     local vl = {}
-    for i = 2, #lines do vl[#vl + 1] = { { lines[i], "FimLocalSuggestion" } } end
-    vl[#vl][2] = { info, "FimLocalInfo" }
+    for i = 2, #lines do vl[#vl + 1] = chunks({ lines[i], hl }) end
+    vl[#vl] = chunks({ lines[#lines], hl }, { info, hl_info })
     opts.virt_lines = vl
-  elseif info ~= "" then
-    opts.virt_text[2] = { info, "FimLocalInfo" }
+  else
+    opts.virt_text = chunks({ first, hl }, { info, hl_info })
   end
+  if #opts.virt_text == 0 then opts.virt_text = nil end
   api.nvim_buf_set_extmark(buf, ns, shown.row - 1, shown.col, opts)
 end
 
@@ -409,7 +435,14 @@ end
 
 -- ------------------------------------------------------------------- accept ---
 
+-- Insert text at the cursor. In Insert mode this goes through nvim_paste, which records
+-- it for redo, so `.` repeats the accepted text with what you typed (as Neovim's own
+-- inline completion does); elsewhere, or if the paste is refused, set the text directly.
 local function insert_at(buf, row, col, text)
+  if api.nvim_get_mode().mode:sub(1, 1) == "i" then
+    local ok, done = pcall(api.nvim_paste, text, false, -1)
+    if ok and done then return end
+  end
   local lines = core.split_lines(text)
   api.nvim_buf_set_text(buf, row - 1, col, row - 1, col, lines)
   if #lines == 1 then
@@ -473,8 +506,8 @@ local function attach(buf)
   if attached[buf] or not rec or not api.nvim_buf_is_loaded(buf) then return end
   attached[buf] = true
   api.nvim_buf_attach(buf, false, {
-    on_bytes = function(_, b, _, _, _, start, _, _, old_len, _, _, new_len)
-      if rec then rec.on_bytes(b, start, old_len, new_len) end
+    on_bytes = function(_, b, _, row, col, start, _, _, old_len, new_rows, new_cols, new_len)
+      if rec then rec.on_bytes(b, row, col, start, old_len, new_rows, new_cols, new_len) end
     end,
     on_reload = function(_, b)
       if rec then rec.forget(b) end
@@ -511,13 +544,16 @@ end
 
 function M.setup(opts)
   if cfg then return end
+  -- vim.system and inline virtual text both arrived in 0.10.
+  if vim.fn.has("nvim-0.10") == 0 then
+    local v = vim.version()
+    vim.notify(string.format("FIM Local needs Neovim 0.10 or newer (this is %d.%d)", v.major, v.minor),
+               vim.log.levels.ERROR)
+    return
+  end
   cfg = vim.tbl_deep_extend("force", defaults, opts or {})
   local _, err = core.infill_url(cfg.endpoint)
   if err then vim.notify("FIM Local: " .. err, vim.log.levels.ERROR) end
-  if vim.fn.has("nvim-0.10") == 0 then
-    vim.notify("FIM Local needs Neovim 0.10 or newer", vim.log.levels.ERROR)
-    return
-  end
   math.randomseed(os.time())
   cache = core.lru(cfg.cache_size)
   if cfg.record.enabled then

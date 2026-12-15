@@ -100,7 +100,7 @@ class NvimTests(unittest.TestCase):
                     self.assertEqual(collect.utf16_to_index(doc, e.offset, astral), doc.index("    \n") + 4)
             with open(src, encoding="utf-8") as fh:
                 self.assertEqual(doc, fh.read())
-            self.assertEqual(doc, "# x😀 def f():\n    return 1\n")
+            self.assertEqual(doc, "# x😀 def f():\n    return 1\n    return 1\n")
 
 
 if __name__ == "__main__":

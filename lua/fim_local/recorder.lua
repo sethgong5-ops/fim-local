@@ -18,6 +18,21 @@ local function now()
 end
 M.now = now
 
+-- UTF-16 length of s up to byte idx (default: all of it). Neovim's C counter reads the
+-- string in place; the plain-Lua one in core.lua copies it, which adds up on big files.
+local c_utfindex = vim._str_utfindex or (vim.fn.has("nvim-0.11") == 0 and vim.str_utfindex) or nil
+local function u16(s, idx)
+  idx = idx or #s
+  if c_utfindex then
+    local _, n = c_utfindex(s, idx)
+    if n then return n end
+  end
+  return core.utf16_len(s:sub(1, idx))
+end
+M.u16 = u16
+
+local CURSOR_REST_MS = 300
+
 function M.create(opts)
   local self = {}
   local out_dir = vim.fn.expand(opts.output_directory)
@@ -33,10 +48,28 @@ function M.create(opts)
   local skipped = {} -- file -> true when too large
   local chunk_ids = {}
   local last_request = {} -- file -> request fields of its previous suggest
+  local pending_cursor = nil -- {buf, file, byte, t}: logged once the cursor rests
+  local cursor_timer = uv.new_timer()
   self.file = file
 
-  local function write(ev)
+  local function raw_write(ev)
     uv.fs_write(fd, core.encode(ev) .. "\n", -1)
+  end
+
+  -- The cursor's last position, logged before anything else so the order stays right.
+  local function flush_cursor()
+    local p = pending_cursor
+    if not p then return end
+    pending_cursor = nil
+    cursor_timer:stop()
+    local d = docs[p.buf]
+    if paused or not d or d.file ~= p.file or p.byte > #d.text then return end
+    raw_write({ type = "cursor", t = p.t, file = p.file, offset = u16(d.text, p.byte), length = 0 })
+  end
+
+  local function write(ev)
+    flush_cursor()
+    raw_write(ev)
   end
 
   -- The buffer's text as the log sees it: lines joined by "\n", ending in "\n",
@@ -84,19 +117,41 @@ function M.create(opts)
   function self.offset16(buf, b)
     local d = docs[buf]
     if not d then return 0 end
-    return core.utf16_len(d.text:sub(1, b))
+    return u16(d.text, math.min(b, #d.text))
   end
 
   -- Byte offset of (row 0-based, col bytes) in the buffer.
   local function byte_offset(buf, row, col)
-    local b = api.nvim_buf_call(buf, function() return vim.fn.line2byte(row + 1) end)
-    if b < 0 then return 0 end
-    return b - 1 + col
+    local ok, b = pcall(api.nvim_buf_get_offset, buf, row)
+    if not ok or b < 0 then return 0 end
+    return b + col
   end
   self.byte_offset = byte_offset
 
-  -- One change from nvim_buf_attach's on_bytes (start byte, old length, new length).
-  function self.on_bytes(buf, start, old_len, new_len)
+  -- Size of the buffer as the log counts it: every line ends in "\n", the last one too.
+  local function text_size(buf)
+    local n = api.nvim_buf_get_offset(buf, api.nvim_buf_line_count(buf))
+    -- nvim_buf_get_offset leaves out the last newline when it would not be written.
+    if (not vim.bo[buf].fixeol or vim.bo[buf].binary) and not vim.bo[buf].eol then n = n + 1 end
+    return n
+  end
+
+  -- The new text of a change: rows and columns from on_bytes, end exclusive.
+  local function changed_text(buf, row, col, end_row, end_col, len)
+    if len == 0 then return "" end
+    local last = api.nvim_buf_line_count(buf) - 1
+    local tail = ""
+    if end_row > last then -- the change runs to the end, newline included
+      end_row = last
+      end_col = #(api.nvim_buf_get_lines(buf, last, last + 1, true)[1])
+      tail = "\n"
+    end
+    return table.concat(api.nvim_buf_get_text(buf, row, col, end_row, end_col, {}), "\n") .. tail
+  end
+
+  -- One change from nvim_buf_attach's on_bytes. Only the changed part is read from the
+  -- buffer; if the logged text and the buffer ever disagree in size, read it all again.
+  function self.on_bytes(buf, row, col, start, old_len, new_rows, new_cols, new_len)
     if paused then return end
     local d = docs[buf]
     if not d or d.file ~= self.tracked(buf) then
@@ -105,12 +160,21 @@ function M.create(opts)
       ensure_open(buf)
       return
     end
-    local text = buf_text(buf)
-    local old = d.text:sub(start + 1, start + old_len)
-    local new = text:sub(start + 1, start + new_len)
+    local end_row = row + new_rows
+    local end_col = new_rows == 0 and col + new_cols or new_cols
+    local ok, new = pcall(changed_text, buf, row, col, end_row, end_col, new_len)
+    local text
+    if ok and #new == new_len then
+      text = d.text:sub(1, start) .. new .. d.text:sub(start + old_len + 1)
+      if #text ~= text_size(buf) then text = nil end
+    end
+    if not text then
+      text = buf_text(buf)
+      new = text:sub(start + 1, start + new_len)
+    end
     write({ type = "change", t = now(), file = d.file, reason = core.null,
-            changes = core.array({ { offset = core.utf16_len(d.text:sub(1, start)),
-                                     length = core.utf16_len(old), text = new } }) })
+            changes = core.array({ { offset = u16(d.text, start),
+                                     length = u16(d.text:sub(start + 1, start + old_len)), text = new } }) })
     d.text = text
   end
 
@@ -125,10 +189,13 @@ function M.create(opts)
     end)
   end
 
+  -- Cursor moves are many (every key, every j), and nothing reads them yet: keep the
+  -- latest one and log it when the cursor has rested, or before the next other event.
   function self.on_cursor(buf, row, col)
     if paused or not ensure_open(buf) then return end
-    local f = docs[buf].file
-    write({ type = "cursor", t = now(), file = f, offset = self.offset16(buf, byte_offset(buf, row, col)), length = 0 })
+    pending_cursor = { buf = buf, file = docs[buf].file, byte = byte_offset(buf, row, col), t = now() }
+    cursor_timer:stop()
+    cursor_timer:start(CURSOR_REST_MS, 0, vim.schedule_wrap(flush_cursor))
   end
 
   function self.on_focus(buf)
@@ -200,6 +267,7 @@ function M.create(opts)
 
   function self.set_paused(p)
     if p == paused then return end
+    flush_cursor()
     paused = p
     if p then
       docs = {} -- edits made while paused are unknown: log full text again on resume
@@ -216,6 +284,8 @@ function M.create(opts)
   function self.is_paused() return paused end
 
   function self.close()
+    flush_cursor()
+    if not cursor_timer:is_closing() then cursor_timer:close() end
     pcall(uv.fs_close, fd)
   end
 

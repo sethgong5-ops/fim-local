@@ -19,6 +19,11 @@ assert(fim.accept("full"), "accept failed")
 api.nvim_feedkeys(api.nvim_replace_termcodes("<Esc>", true, false, true), "nx", false)
 -- One more edit after the accept, across the multibyte text.
 api.nvim_buf_set_text(0, 0, 2, 0, 8, { "x" }) -- "中文" is bytes 2 to 7
+-- A line added at the very end (the log reads only the changed text, newline included),
+-- then `.` on it: the accept went in through nvim_paste, so it repeats with the "A".
+api.nvim_buf_set_lines(0, -1, -1, false, { "    " })
+api.nvim_win_set_cursor(0, { 3, 0 })
+api.nvim_feedkeys(".", "nx", false)
 vim.cmd.write()
 vim.cmd("bwipeout")
 print("e2e done")
