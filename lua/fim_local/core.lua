@@ -4,8 +4,8 @@
 local M = {}
 
 -- ------------------------------------------------------------------ json ---
--- A small encoder: Neovim's own writes an empty Lua table as an object or an array
--- depending on version, and llama-server and fim-data need arrays to stay arrays.
+-- A small encoder, so this file needs no editor and its tests run in plain Lua. An empty
+-- Lua table could be an empty list or an empty object; M.array marks it as a list.
 
 local ARRAY = {}
 function M.array(t)
