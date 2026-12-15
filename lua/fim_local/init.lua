@@ -496,6 +496,9 @@ local function map(key, fn, desc)
         return
       end
     end
+    -- An unmapped Alt chord in Insert mode acts like <Esc> and a key, so it would leave
+    -- Insert mode; with nothing to accept it does nothing instead.
+    if key:match("^<[AaMm]%-") then return end
     api.nvim_feedkeys(raw, "n", false)
   end, { desc = desc, silent = true })
 end
