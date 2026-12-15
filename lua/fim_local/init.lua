@@ -564,8 +564,11 @@ function M.setup(opts)
   api.nvim_set_hl(0, "FimLocalInfo", { link = "NonText", default = true })
 
   local km = cfg.keymaps
-  map(km.accept, function() return M.accept("full") end, "FIM Local: accept suggestion")
-  map(km.accept_line, function() return M.accept("line") end, "FIM Local: accept first line")
+  -- While the built-in completion menu is open, Tab and Shift+Tab stay with the menu, as in VS Code.
+  -- nvim-cmp and blink.cmp map keys in the buffer, so they see the key first anyway.
+  local menu_open = function() return vim.fn.pumvisible() == 1 end
+  map(km.accept, function() return not menu_open() and M.accept("full") end, "FIM Local: accept suggestion")
+  map(km.accept_line, function() return not menu_open() and M.accept("line") end, "FIM Local: accept first line")
   map(km.accept_word, function() return M.accept("word") end, "FIM Local: accept next word")
   map(km.next, function() if M.visible() then M.cycle(1) return true end end, "FIM Local: next suggestion")
   map(km.prev, function() if M.visible() then M.cycle(-1) return true end end, "FIM Local: previous suggestion")

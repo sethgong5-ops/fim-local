@@ -75,7 +75,7 @@ python3 scripts/build-vsix.py
 
 不用 lazy.nvim：把这个文件夹加进 `runtimepath`，再调用 `require("fim_local").setup({})`。请求、置信度门槛和日志格式都和 VS Code 版一样，日志也写到 `~/fim-edit-logs`，`./fim collect` 两边的一起读。设置写在 `opts` 里，名字见 `lua/fim_local/init.lua` 开头，比如 `min_confidence = 0.4`、`record = { exclude = { "*.env" } }`、`filetypes = { markdown = false }`。
 
-插入模式下有建议时：**Tab** 全部采纳，**Shift+Tab** 采纳第一行，**Ctrl+→** 采纳第一个词，**Alt+]** / **Alt+[** 切换，**Ctrl+L** 主动要一条；没有建议时这些键照旧。`:FimLocal off`／`on` 开关补全，`:FimLocal pause`／`resume` 暂停记录，`:FimLocal log` 显示日志文件。状态栏可以放 `require("fim_local").status()`。nvim-cmp、blink.cmp 这类插件如果在缓冲区里自己映射了 Tab，会盖过 FIM Local，可以在 `opts.keymaps` 里换个键。
+插入模式下有建议时：**Tab** 全部采纳，**Shift+Tab** 采纳第一行，**Ctrl+→** 采纳第一个词，**Alt+]** / **Alt+[** 切换，**Ctrl+L** 主动要一条；没有建议时这些键照旧。`:FimLocal off`／`on` 开关补全，`:FimLocal pause`／`resume` 暂停记录，`:FimLocal log` 显示日志文件。状态栏可以放 `require("fim_local").status()`。补全菜单开着时，Tab 和 Shift+Tab 留给菜单。nvim-cmp、blink.cmp 在缓冲区里映射 Tab，按键先到它们那里：它们的 Tab 在菜单关着时交回（nvim-cmp 的 `fallback()`，blink.cmp 的 `"fallback"`），Tab 就会采纳建议；不交回的话，在 `opts.keymaps` 里换个键。`:verbose imap <Tab>` 可以看 Tab 归谁。
 
 ### 3. 启动补全服务
 
